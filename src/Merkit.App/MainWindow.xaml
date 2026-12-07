@@ -203,11 +203,11 @@
                     </DataGridTemplateColumn.CellTemplate>
                   </DataGridTemplateColumn>
                   <DataGridTextColumn Header="Trustee" Binding="{Binding Trustee}" Width="2*" MinWidth="140"/>
-                  <DataGridTextColumn Header="Access" Binding="{Binding Access}" Width="70"/>
+                  <DataGridTextColumn Header="Access" Binding="{Binding Access}" Width="SizeToHeader" MinWidth="64"/>
                   <DataGridTextColumn Header="Rights" Binding="{Binding Rights}" Width="2*" MinWidth="140"/>
                   <DataGridTextColumn Header="Applies to" Binding="{Binding AppliesTo}" Width="1.5*" MinWidth="120"/>
                   <DataGridTextColumn Header="Object / property" Binding="{Binding ObjectType}" Width="1.5*" MinWidth="120"/>
-                  <DataGridTextColumn Header="Source" Binding="{Binding Source}" Width="100"/>
+                  <DataGridTextColumn Header="Source" Binding="{Binding Source}" Width="SizeToCells" MinWidth="90"/>
                   <DataGridTextColumn Header="Finding" Binding="{Binding CategoryText}" Width="1.5*" MinWidth="110"/>
                 </DataGrid.Columns>
               </DataGrid>
