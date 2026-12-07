@@ -37,11 +37,20 @@ internal static class ScreenshotRunner
             }
 
             // Stage some changes, then show the main window with the pending bar and the review dialog.
-            var state = vm.Current!;
-            var report = AclLinter.Analyze(state.Working, sidsResolved: true);
-            state.Working = AclOperations.PruneOrphans(AclOperations.RemoveRedundant(state.Working, report), report);
-            vm.Roots[0].IsSelected = true;
-            await vm.SelectNodeAsync(vm.Roots[0].Children.First(c => !c.IsPlaceholder));
+            // Pick the first OU where clean-up actually changes something, and stage there.
+            Merkit.App.ViewModels.OuState state = null!;
+            foreach (var child in vm.Roots[0].Children.Where(c => !c.IsPlaceholder).ToList())
+            {
+                await vm.SelectNodeAsync(child);
+                var candidate = vm.Current!;
+                var rep = AclLinter.Analyze(candidate.Working, sidsResolved: true);
+                var cleaned = AclOperations.PruneOrphans(AclOperations.RemoveRedundant(candidate.Working, rep), rep);
+                candidate.Working = cleaned;
+                if (AclOperations.Diff(candidate.Baseline, candidate.Working).Removed.Count > 0) { state = candidate; break; }
+                candidate.Working = candidate.Baseline;
+            }
+            if (state == null) throw new InvalidOperationException("No OU with cleanup changes in the sample domain.");
+            await vm.SelectNodeAsync(vm.SelectedNode);
             await Settle();
             Capture(window, Path.Combine(folder, $"{n++:00}-staged.png"), 1360, 820);
 
