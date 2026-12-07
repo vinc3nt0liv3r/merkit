@@ -1,0 +1,105 @@
+name: release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version number, for example 0.1.0'
+        required: true
+        default: '0.1.0'
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    runs-on: windows-latest
+    env:
+      SIGN_CERT_BASE64: ${{ secrets.SIGN_CERT_BASE64 }}
+      SIGN_CERT_PASSWORD: ${{ secrets.SIGN_CERT_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Work out the version
+        shell: pwsh
+        run: |
+          $v = '${{ github.event.inputs.version }}'
+          if (-not $v) { $v = '${{ github.ref_name }}'.TrimStart('v') }
+          if ($v -notmatch '^\d+\.\d+\.\d+$') { throw "Bad version '$v'" }
+          "VERSION=$v" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+
+      - name: Test
+        run: dotnet test Merkit.sln -c Release
+
+      - name: Publish portable single-file exe
+        run: >
+          dotnet publish src/Merkit.App/Merkit.App.csproj -c Release -r win-x64 --self-contained true
+          -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true
+          -p:DebugType=none -p:Version=$env:VERSION -o publish
+
+      - name: Sign the exe (only if a certificate secret exists)
+        if: env.SIGN_CERT_BASE64 != ''
+        shell: pwsh
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP 'sign.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:SIGN_CERT_BASE64))
+          $st = (Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName | Select-Object -Last 1).FullName
+          & $st sign /f $pfx /p $env:SIGN_CERT_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 publish\Merkit.exe
+          if ($LASTEXITCODE) { throw 'signtool failed' }
+          Remove-Item $pfx
+
+      - name: Build the MSI
+        shell: pwsh
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          wix build installer\Merkit.wxs -d Version=$env:VERSION -d PublishDir=publish -arch x64 -o Merkit-$env:VERSION-x64.msi
+
+      - name: Sign the MSI
+        if: env.SIGN_CERT_BASE64 != ''
+        shell: pwsh
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP 'sign.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:SIGN_CERT_BASE64))
+          $st = (Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName | Select-Object -Last 1).FullName
+          & $st sign /f $pfx /p $env:SIGN_CERT_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 Merkit-$env:VERSION-x64.msi
+          if ($LASTEXITCODE) { throw 'signtool failed' }
+          Remove-Item $pfx
+
+      - name: Collect files and checksums
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory dist | Out-Null
+          Copy-Item publish\Merkit.exe "dist\Merkit-$env:VERSION-portable-x64.exe"
+          Copy-Item "Merkit-$env:VERSION-x64.msi" dist\
+          Get-ChildItem dist | ForEach-Object { "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)" } | Set-Content dist\SHA256SUMS.txt
+          Get-Content dist\SHA256SUMS.txt
+
+      - name: Smoke test the MSI (install, check, uninstall)
+        shell: pwsh
+        run: |
+          $msi = (Resolve-Path "dist\Merkit-$env:VERSION-x64.msi").Path
+          $p = Start-Process msiexec -ArgumentList "/i `"$msi`" /qn /l*v install.log" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content install.log -Tail 40; throw "install failed $($p.ExitCode)" }
+          if (-not (Test-Path "$env:ProgramFiles\Merkit\Merkit.exe")) { throw 'exe not installed' }
+          $p = Start-Process msiexec -ArgumentList "/x `"$msi`" /qn" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "uninstall failed $($p.ExitCode)" }
+          if (Test-Path "$env:ProgramFiles\Merkit\Merkit.exe") { throw 'exe left behind' }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: merkit-${{ env.VERSION }}
+          path: dist
+
+      - name: Create GitHub release (draft)
+        if: github.event_name == 'push' || github.event.inputs.version
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v$env:VERSION" dist/* --draft --title "Merkit $env:VERSION" --notes "Unsigned build unless a signing certificate is configured. Verify files against SHA256SUMS.txt."
