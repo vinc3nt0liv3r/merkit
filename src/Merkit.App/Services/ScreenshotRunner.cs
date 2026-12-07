@@ -110,6 +110,15 @@ internal static class ScreenshotRunner
         if (height <= 0) height = w.ActualHeight;
         content.Measure(new Size(width, height));
         content.Arrange(new Rect(0, 0, width, height));
+        // DataGrid computes column widths in later layout passes; let them run, then lay out again.
+        for (int pass = 0; pass < 3; pass++)
+        {
+            Application.Current.Dispatcher.Invoke(() => { }, DispatcherPriority.Loaded);
+            content.InvalidateMeasure();
+            content.Measure(new Size(width, height));
+            content.Arrange(new Rect(0, 0, width, height));
+            content.UpdateLayout();
+        }
 
         var visual = new DrawingVisual();
         using (var dc = visual.RenderOpen())
